@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_id INTEGER,
     sender_name TEXT,
     message TEXT,
+    is_processed INTEGER NOT NULL DEFAULT 0, -- boolean; not read yet
     UNIQUE (chat_id, message_id)
 );
 

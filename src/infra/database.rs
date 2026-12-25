@@ -67,6 +67,23 @@ impl Database {
     /// Applies the embedded startup schema.
     pub async fn apply_schema(&self) -> Result<()> {
         sqlx::raw_sql(SCHEMA).execute(&self.pool).await?;
+        self.add_missing_message_columns().await
+    }
+
+    /// `CREATE TABLE IF NOT EXISTS` leaves an existing table untouched, so a database created before
+    /// a column existed gets it here.
+    async fn add_missing_message_columns(&self) -> Result<()> {
+        let present: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name = 'is_processed'",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        if present == 0 {
+            sqlx::query("ALTER TABLE messages ADD COLUMN is_processed INTEGER NOT NULL DEFAULT 0")
+                .execute(&self.pool)
+                .await?;
+        }
 
         Ok(())
     }
@@ -120,6 +137,36 @@ fn pool_options(max_connections: u32) -> PoolOptions<Sqlite> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn legacy_messages_table_is_migrated() {
+        let database = Database::connect_in_memory()
+            .await
+            .expect("database should open");
+        sqlx::query("CREATE TABLE messages (id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, received_at INTEGER NOT NULL, sender_id INTEGER, sender_name TEXT, message TEXT, UNIQUE (chat_id, message_id))")
+            .execute(database.pool())
+            .await
+            .expect("legacy table should be created");
+        sqlx::query("INSERT INTO messages (chat_id, message_id, received_at) VALUES (1, 2, 3)")
+            .execute(database.pool())
+            .await
+            .expect("insert should succeed");
+
+        database
+            .apply_schema()
+            .await
+            .expect("migration should apply");
+        database
+            .apply_schema()
+            .await
+            .expect("migration should repeat");
+
+        let value: i64 = sqlx::query_scalar("SELECT is_processed FROM messages")
+            .fetch_one(database.pool())
+            .await
+            .expect("column should exist");
+        assert_eq!(value, 0);
+    }
 
     #[tokio::test]
     async fn schema_is_idempotent() {
