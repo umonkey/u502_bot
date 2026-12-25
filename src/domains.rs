@@ -6,6 +6,7 @@
 pub mod attachment;
 pub mod message;
 pub mod outbox;
+pub mod reply;
 
 /// What an idempotent insert did with a row.
 ///

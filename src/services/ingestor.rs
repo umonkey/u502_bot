@@ -4,13 +4,14 @@
 //! failure leaves neither row. Both are written in one transaction because a later reader age-bounds
 //! an attachment by the message that carries it.
 
-use teloxide::types::{Message, User};
+use teloxide::types::Message;
 
 use crate::domains::InsertOutcome;
-use crate::domains::attachment::{AttachmentKind, NewAttachment};
-use crate::domains::message::{MessageRepository, NewMessage};
+use crate::domains::attachment::AttachmentKind;
+use crate::domains::message::MessageRepository;
 use crate::infra::sentry;
 use crate::infra::telegram_bot::Messages;
+use crate::infra::telegram_mapping::{log_media, message_kind, new_attachment, new_message};
 use crate::services::shutdown::Shutdown;
 use crate::services::wake::WakeSender;
 
@@ -73,14 +74,12 @@ impl Ingestor {
     /// dispatcher fetched it.
     async fn ingest(&self, message: &Message) {
         sentry::message_received();
+        let new_message = new_message(message);
         tracing::info!(
-            chat_id = message.chat.id.0,
-            message_id = message.id.0,
+            chat_id = new_message.chat_id,
+            message_id = new_message.message_id,
             kind = message_kind(message),
-            text = message
-                .text()
-                .or_else(|| message.caption())
-                .unwrap_or("<no text>"),
+            text = new_message.text.as_deref().unwrap_or("<no text>"),
             "Received message"
         );
         log_media(message);
@@ -95,15 +94,15 @@ impl Ingestor {
 
         match self
             .messages_repo
-            .store(&new_message(message), attachment.as_ref())
+            .store(&new_message, attachment.as_ref())
             .await
         {
             Ok(outcome) => {
                 sentry::message_stored();
                 if outcome.message == InsertOutcome::Duplicate {
                     tracing::info!(
-                        chat_id = message.chat.id.0,
-                        message_id = message.id.0,
+                        chat_id = new_message.chat_id,
+                        message_id = new_message.message_id,
                         "Skipped an already stored message"
                     );
                 }
@@ -117,8 +116,8 @@ impl Ingestor {
                     Some(InsertOutcome::Duplicate) => {
                         sentry::attachment_stored();
                         tracing::info!(
-                            chat_id = message.chat.id.0,
-                            message_id = message.id.0,
+                            chat_id = new_message.chat_id,
+                            message_id = new_message.message_id,
                             "Skipped an already stored attachment"
                         );
                     }
@@ -131,172 +130,5 @@ impl Ingestor {
                 "Failed to store the message and its attachment"
             ),
         }
-    }
-}
-
-/// Logs the media payloads whose content is not text, so an incoming voice note or video is visible
-/// even though it stores no message body.
-fn log_media(message: &Message) {
-    let sender = message
-        .from
-        .as_ref()
-        .map(User::full_name)
-        .unwrap_or_else(|| "<unknown>".to_owned());
-
-    if let Some(voice) = message.voice() {
-        let mime_type = voice
-            .mime_type
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| "<unknown>".to_owned());
-        tracing::info!(
-            sender = sender.as_str(),
-            duration_seconds = voice.duration.seconds(),
-            mime_type = mime_type.as_str(),
-            file_size = voice.file.size,
-            file_id = %voice.file.id,
-            "Voice message received"
-        );
-    } else if let Some(audio) = message.audio() {
-        let mime_type = audio
-            .mime_type
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| "<unknown>".to_owned());
-        let file_name = audio.file_name.as_deref().unwrap_or("<unknown>");
-        tracing::info!(
-            sender = sender.as_str(),
-            duration_seconds = audio.duration.seconds(),
-            file_name = file_name,
-            mime_type = mime_type.as_str(),
-            file_size = audio.file.size,
-            file_id = %audio.file.id,
-            "Audio received"
-        );
-    } else if let Some(video_note) = message.video_note() {
-        tracing::info!(
-            sender = sender.as_str(),
-            duration_seconds = video_note.duration.seconds(),
-            length = video_note.length,
-            file_size = video_note.file.size,
-            file_id = %video_note.file.id,
-            "Video message received"
-        );
-    } else if let Some(video) = message.video() {
-        let mime_type = video
-            .mime_type
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| "<unknown>".to_owned());
-        let file_name = video.file_name.as_deref().unwrap_or("<unknown>");
-        tracing::info!(
-            sender = sender.as_str(),
-            duration_seconds = video.duration.seconds(),
-            width = video.width,
-            height = video.height,
-            file_name = file_name,
-            mime_type = mime_type.as_str(),
-            file_size = video.file.size,
-            file_id = %video.file.id,
-            "Video received"
-        );
-    }
-}
-
-/// Classifies a message into a coarse kind for the log line.
-///
-/// The order mirrors `new_attachment`: the first matching payload wins, so captioned media is
-/// classified by its payload rather than by its caption, and an unrecognised message is
-/// `"other"`.
-fn message_kind(message: &Message) -> &'static str {
-    if message.voice().is_some() {
-        "voice"
-    } else if message.audio().is_some() {
-        "audio"
-    } else if message.video_note().is_some() {
-        "video_note"
-    } else if message.video().is_some() {
-        "video"
-    } else if message.animation().is_some() {
-        "animation"
-    } else if message.photo().is_some() {
-        "photo"
-    } else if message.document().is_some() {
-        "document"
-    } else if message.sticker().is_some() {
-        "sticker"
-    } else if message.text().is_some() {
-        "text"
-    } else {
-        "other"
-    }
-}
-
-/// Maps a Telegram message to the row the repository stores.
-fn new_message(message: &Message) -> NewMessage {
-    NewMessage {
-        chat_id: message.chat.id.0,
-        message_id: i64::from(message.id.0),
-        received_at: message.date.timestamp(),
-        sender_id: message
-            .from
-            .as_ref()
-            .and_then(|user| i64::try_from(user.id.0).ok()),
-        sender_name: message.from.as_ref().map(User::full_name),
-        text: message
-            .text()
-            .or_else(|| message.caption())
-            .map(str::to_owned),
-    }
-}
-
-/// Maps a media payload to the attachment the repository stores.
-///
-/// Telegram delivers at most one media payload per message, so the first match wins. Anything else,
-/// including text, photos, documents, and stickers, carries no attachment.
-fn new_attachment(message: &Message) -> Option<NewAttachment> {
-    let chat_id = message.chat.id.0;
-    let message_id = i64::from(message.id.0);
-
-    if let Some(voice) = message.voice() {
-        Some(NewAttachment {
-            chat_id,
-            message_id,
-            kind: AttachmentKind::Audio,
-            file_id: voice.file.id.to_string(),
-            mime_type: voice.mime_type.as_ref().map(ToString::to_string),
-            duration_seconds: Some(i64::from(voice.duration.seconds())),
-            file_size: Some(i64::from(voice.file.size)),
-        })
-    } else if let Some(audio) = message.audio() {
-        Some(NewAttachment {
-            chat_id,
-            message_id,
-            kind: AttachmentKind::Audio,
-            file_id: audio.file.id.to_string(),
-            mime_type: audio.mime_type.as_ref().map(ToString::to_string),
-            duration_seconds: Some(i64::from(audio.duration.seconds())),
-            file_size: Some(i64::from(audio.file.size)),
-        })
-    } else if let Some(video_note) = message.video_note() {
-        Some(NewAttachment {
-            chat_id,
-            message_id,
-            kind: AttachmentKind::Video,
-            file_id: video_note.file.id.to_string(),
-            mime_type: None,
-            duration_seconds: Some(i64::from(video_note.duration.seconds())),
-            file_size: Some(i64::from(video_note.file.size)),
-        })
-    } else {
-        message.video().map(|video| NewAttachment {
-            chat_id,
-            message_id,
-            kind: AttachmentKind::Video,
-            file_id: video.file.id.to_string(),
-            mime_type: video.mime_type.as_ref().map(ToString::to_string),
-            duration_seconds: Some(i64::from(video.duration.seconds())),
-            file_size: Some(i64::from(video.file.size)),
-        })
     }
 }
