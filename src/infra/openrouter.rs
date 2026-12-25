@@ -417,7 +417,8 @@ struct ChatUsage {
     cost: f64,
 }
 
-/// Reads the answer and usage out of a chat-completions body; an answer with no content is an error.
+/// Reads the answer and usage out of a chat-completions body; a missing message or `content` is an
+/// error, while an empty answer is returned as is for the caller to judge.
 fn parse_chat_response(body: &str) -> Result<(String, Option<Usage>)> {
     let response: ChatResponse = serde_json::from_str(body)?;
     let content = response
@@ -425,7 +426,6 @@ fn parse_chat_response(body: &str) -> Result<(String, Option<Usage>)> {
         .into_iter()
         .next()
         .and_then(|choice| choice.message.content)
-        .filter(|content| !content.trim().is_empty())
         .ok_or_else(|| Error::External {
             operation: Operation::OpenRouterResponse,
             source: "the response carries no message content".into(),
@@ -472,6 +472,17 @@ mod tests {
 
         assert_eq!(text, "ok");
         assert_eq!(usage.expect("usage").output_tokens, 5);
+    }
+
+    #[test]
+    fn chat_response_with_empty_content_is_ok() {
+        for (json, expected) in [(r#""""#, ""), (r#""  \n""#, "  \n")] {
+            let body = format!(r#"{{"choices":[{{"message":{{"content":{json}}}}}]}}"#);
+
+            let (text, _) = parse_chat_response(&body).expect("should parse");
+
+            assert_eq!(text, expected);
+        }
     }
 
     #[test]

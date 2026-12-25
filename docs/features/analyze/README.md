@@ -14,9 +14,10 @@ DATABASE_PATH=/opt/data/database.sqlite OPENROUTER_API_KEY=... \
 - It finds every `(chat_id, received_at / 86400)` group that has rows with `is_processed = 0`. The day is a UTC day.
 - For each group it loads the unprocessed messages, oldest first, and builds a transcript with one `Author: text` line per message. The author is `Unknown` when Telegram supplied no name. Rows without text are skipped.
 - The prompt file is sent as the system message and the transcript as the user message to OpenRouter's chat-completions endpoint, with reasoning enabled.
-- The answer is written to `YYYY_MM_DD-{chat_id}-summary.md` in the current directory, overwriting any existing file, and the path is printed.
+- A non-empty answer is written to `YYYY_MM_DD-{chat_id}-summary.md` in the current directory, overwriting any existing file, and `Wrote {filename}` is printed.
+- An answer that is empty, whitespace only, or exactly `[NOTHING]` after trimming writes no file; `Nothing for {YYYY_MM_DD} chat {id}` is printed and the group is marked processed.
 - After the file is written, the group's rows are marked processed. A group that fails stays unprocessed, the error goes to standard error, the remaining groups still run, and the exit status is non-zero.
-- A group with no text at all is marked processed without calling the model.
+- A group with no text at all is marked processed without calling the model, and `Nothing for {YYYY_MM_DD} chat {id}` is printed.
 
 ## Model
 

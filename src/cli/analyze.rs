@@ -66,8 +66,8 @@ async fn analyze_days(
     let mut failed = 0;
     for (chat_id, day) in repository.unprocessed_days().await? {
         match analyze_one(repository, client, prompt, chat_id, day).await {
-            Ok(Some(path)) => println!("{}", path.display()),
-            Ok(None) => {}
+            Ok(Some(path)) => println!("Wrote {}", path.display()),
+            Ok(None) => println!("Nothing for {} chat {chat_id}", file_date(day)),
             Err(error) => {
                 failed += 1;
                 eprintln!("error: chat {chat_id}, day {}: {error}", file_date(day));
@@ -89,23 +89,35 @@ async fn analyze_one(
     let ids: Vec<i64> = messages.iter().map(|message| message.id).collect();
     let transcript = transcript(&messages);
 
-    let path = if transcript.is_empty() {
+    let summary = if transcript.is_empty() {
         None
     } else {
-        let summary = client.summarize(prompt, &transcript).await?;
-        let path = PathBuf::from(summary_file_name(day, chat_id));
-        tokio::fs::write(&path, summary)
-            .await
-            .map_err(|source| Error::WriteFile {
-                path: path.clone(),
-                source,
-            })?;
+        Some(client.summarize(prompt, &transcript).await?)
+    };
+    let path = match summary.filter(|summary| !is_nothing(summary)) {
+        None => None,
+        Some(summary) => {
+            let path = PathBuf::from(summary_file_name(day, chat_id));
+            tokio::fs::write(&path, summary)
+                .await
+                .map_err(|source| Error::WriteFile {
+                    path: path.clone(),
+                    source,
+                })?;
 
-        Some(path)
+            Some(path)
+        }
     };
     repository.mark_processed(&ids).await?;
 
     Ok(path)
+}
+
+/// Whether the model answered that nothing is on topic: empty, or exactly `[NOTHING]`.
+fn is_nothing(summary: &str) -> bool {
+    let summary = summary.trim();
+
+    summary.is_empty() || summary == "[NOTHING]"
 }
 
 /// One `Author: text` line per message; text-less rows are skipped.
@@ -155,6 +167,16 @@ mod tests {
         ];
 
         assert_eq!(transcript(&messages), "Ada: hi\nUnknown: yo\n");
+    }
+
+    #[test]
+    fn nothing_is_empty_or_the_marker() {
+        for summary in ["", "  \n", "[NOTHING]", " [NOTHING]\n"] {
+            assert!(is_nothing(summary), "{summary:?}");
+        }
+        for summary in ["A summary", "[nothing]", "[NOTHING] but more"] {
+            assert!(!is_nothing(summary), "{summary:?}");
+        }
     }
 
     #[test]
