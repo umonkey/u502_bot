@@ -157,10 +157,10 @@ async fn watch_for_shutdown(trigger: ShutdownTrigger) {
     trigger.request();
 }
 
-/// Opens the database at `path` and applies the embedded schema.
+/// Opens the database at `path` and applies the embedded migrations.
 async fn init_database(path: &Path) -> Result<database::Database> {
     let database = database::Database::connect(path).await?;
-    database.apply_schema().await?;
+    database.migrate().await?;
     tracing::info!("Using database {}", path.display());
 
     Ok(database)

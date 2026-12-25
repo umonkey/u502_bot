@@ -65,7 +65,7 @@ Record `telegram.messages.pruned`, `telegram.attachments.pruned`, and `outbox.me
 counter increment per deleted row, from the deleting statement (ADR 0004). A statement that deletes
 nothing records nothing, so the counters do not fill with zeros. Success is otherwise silent.
 
-Add two indexes, created by the embedded schema on startup like every other additive statement:
+Add two indexes, part of the embedded version 0 baseline applied on startup:
 `messages_received_at` on `messages (received_at)`, which serves the message prune and the attachment
 join, and the partial `outbox_sent` on `outbox (sent_at) WHERE sent_at IS NOT NULL`, which serves the
 outbox prune. Without them each batch scans the whole table.

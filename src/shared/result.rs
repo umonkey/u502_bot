@@ -78,6 +78,13 @@ pub enum Error {
     // Database
     /// The directory that should hold the database file could not be created.
     CreateDatabaseDirectory { path: PathBuf, source: io::Error },
+    /// The database file was written by a newer binary than this one.
+    DatabaseNewerVersion { found: i64, supported: u32 },
+    /// A numbered schema migration failed and its transaction was rolled back.
+    DatabaseMigrationFailed {
+        version: u32,
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 
     // Telegram
     /// A local destination file could not be created.
@@ -150,6 +157,18 @@ impl fmt::Display for Error {
                     path.display()
                 )
             }
+            Self::DatabaseNewerVersion { found, supported } => {
+                write!(
+                    formatter,
+                    "database schema version {found} is newer than this binary supports ({supported})"
+                )
+            }
+            Self::DatabaseMigrationFailed { version, source } => {
+                write!(
+                    formatter,
+                    "database migration to version {version} failed and was rolled back: {source}"
+                )
+            }
             Self::WriteFile { path, source } => {
                 write!(formatter, "failed to write {}: {source}", path.display())
             }
@@ -220,7 +239,9 @@ impl std::error::Error for Error {
             | Self::WriteFile { source, .. }
             | Self::ReadAudioFile { source, .. }
             | Self::CreateExportDirectory { source, .. } => Some(source),
-            Self::External { source, .. } => Some(&**source),
+            Self::DatabaseMigrationFailed { source, .. } | Self::External { source, .. } => {
+                Some(&**source)
+            }
             Self::FfmpegUnavailable(source) | Self::FfmpegIo(source) => Some(source),
             Self::MissingVariable(_)
             | Self::VariableNotUnicode(_)
@@ -234,7 +255,8 @@ impl std::error::Error for Error {
             | Self::NoAudioStream { .. }
             | Self::FfmpegTimeout { .. }
             | Self::InvalidExportDate(_)
-            | Self::DatabaseNotFound(_) => None,
+            | Self::DatabaseNotFound(_)
+            | Self::DatabaseNewerVersion { .. } => None,
         }
     }
 }

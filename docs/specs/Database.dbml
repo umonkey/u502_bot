@@ -1,4 +1,5 @@
-// SQLite schema of u502_bot; source of truth is dev/schema.sql.
+// SQLite schema of u502_bot; source of truth is the v0 baseline at src/infra/database/schema.sql
+// plus the numbered migrations in src/infra/database/migrations/, applied at startup through `PRAGMA user_version`.
 // All timestamps are Unix time in seconds, UTC.
 
 Project u502_bot {
@@ -13,6 +14,7 @@ Table messages {
   sender_id integer
   sender_name text
   message text
+  is_processed integer [not null, default: 0, note: 'Boolean; 1 once `analyze` has summarized it; added by migration 1']
 
   indexes {
     (chat_id, message_id) [unique]
@@ -33,7 +35,7 @@ Table attachments {
 
   indexes {
     (chat_id, message_id) [unique]
-    id [name: 'attachments_pending', note: 'Partial index: WHERE transcribed = 0']
+    (kind, id) [name: 'attachments_pending', note: 'Partial index: WHERE transcribed = 0; supplied by migration 1']
   }
 }
 

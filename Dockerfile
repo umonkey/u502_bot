@@ -8,8 +8,6 @@ RUN mkdir src \
  && cargo build --release \
  && rm -rf src
 COPY src ./src
-# Build-time input for the embedded schema; this copy never reaches the runtime image.
-COPY dev/schema.sql ./dev/schema.sql
 RUN touch src/main.rs \
  && cargo build --release
 

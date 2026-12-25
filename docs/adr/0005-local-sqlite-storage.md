@@ -4,6 +4,7 @@
 - Amended: 2026-11-18, to record the pool settings and the additive-only schema rule.
 - Amended: 2026-11-18, to allow pooled readers under WAL.
 - Amended: 2026-11-18, to record the retention and pruning service.
+- Amended: 2026-12-25, to replace the additive-only schema rule with versioned migrations (ADR 0019).
 - Date: 2026-11-17
 
 ## Context
@@ -25,9 +26,8 @@ stored structure at startup, so a fresh volume needs no preparation and an exist
 working. Open the file with WAL journaling, a five-second busy timeout, and foreign keys, over a pool
 of up to four connections: WAL admits one writer and many readers, so a read sees the last committed
 snapshot while another connection writes; embed the schema in the binary at build time. Recognise a
-message delivered again and leave the stored copy alone. There is no migration mechanism yet: startup
-only creates missing objects, so an additive statement ships with the application, while altering an
-existing table needs a manual upgrade.
+message delivered again and leave the stored copy alone. Schema changes are applied as numbered
+migrations in one transaction, tracked with `PRAGMA user_version` (ADR 0019).
 
 ## Consequences
 
@@ -43,7 +43,7 @@ existing table needs a manual upgrade.
   or older than the retention, then messages older than the retention (ADR 0016), so growth is
   bounded but the file does not shrink until an operator runs `VACUUM`
 - an edited message is not updated, and the first version is what remains stored
-- a stored structure change needs a rebuild and a manual upgrade of existing files
+- a stored structure change ships as a new embedded migration that reads existing files forward automatically
 - the arrangement fits one bot on one host, because a second instance would write the same file
 
 ## Alternatives considered

@@ -4,7 +4,8 @@
 //! separate service delivers the unsent rows and marks them sent. The row type stays independent of
 //! Telegram: the producer maps its text into [`NewOutboxMessage`] before enqueueing. The stored text
 //! is escaped Telegram HTML, because the sender posts every row with `ParseMode::Html`.
-//! [`OutboxRepository`] must stay in sync with the `outbox` table in `dev/schema.sql`.
+//! [`OutboxRepository`] must stay in sync with the `outbox` table in
+//! `src/infra/database/schema.sql` and its migrations.
 
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
@@ -99,9 +100,9 @@ impl OutboxRepository {
     /// Reads up to `limit` undelivered rows, oldest first.
     ///
     /// The left join to `messages` fills [`PendingMessage::source_at`] with the source message's
-    /// Telegram send time. A join, rather than an outbox column, needs no migration: the startup
-    /// schema only creates missing tables. The column is `NULL` when the row answers no message
-    /// (`thread_id IS NULL`) or when the `(chat_id, thread_id)` message row is missing.
+    /// Telegram send time, without adding a column to `outbox`. The column is `NULL` when the row
+    /// answers no message (`thread_id IS NULL`) or when the `(chat_id, thread_id)` message row is
+    /// missing.
     pub async fn pending(&self, limit: i64) -> Result<Vec<PendingMessage>> {
         let rows = sqlx::query(
             "SELECT o.id, o.chat_id, o.thread_id, o.message, m.received_at AS source_at \
@@ -214,7 +215,7 @@ mod tests {
         let database = Database::connect_in_memory()
             .await
             .expect("in-memory database should open");
-        database.apply_schema().await.expect("schema should apply");
+        database.migrate().await.expect("database should migrate");
 
         OutboxRepository::new(database.pool().clone())
     }

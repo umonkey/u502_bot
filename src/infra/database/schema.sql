@@ -1,4 +1,5 @@
--- Initial schema for u502_bot. Applied on every startup, so statements must be idempotent.
+-- Version 0 baseline for u502_bot. Applied only while `PRAGMA user_version` is 0, so statements stay
+-- idempotent for databases that already have this shape.
 
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY,
@@ -8,7 +9,6 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_id INTEGER,
     sender_name TEXT,
     message TEXT,
-    is_processed INTEGER NOT NULL DEFAULT 0, -- boolean; 1 once `analyze` has summarized it
     UNIQUE (chat_id, message_id)
 );
 

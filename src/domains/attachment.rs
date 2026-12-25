@@ -2,12 +2,11 @@
 //!
 //! The row type stays independent of Telegram: the command that reads updates maps them into
 //! [`NewAttachment`] before storing. [`AttachmentRepository`] must stay in sync with the
-//! `attachments` table in `dev/schema.sql`.
+//! `attachments` table in `src/infra/database/schema.sql` and its migrations.
 //!
 //! There is deliberately no foreign key to `messages`: the message and its attachment commit
-//! together inside [`crate::domains::message::MessageRepository::store`], and a constraint would
-//! need a manual upgrade of existing volumes (ADR 0005 creates missing objects only, never
-//! migrates).
+//! together inside [`crate::domains::message::MessageRepository::store`], so an attachment failure
+//! rolls the message back and the invariant holds without a constraint.
 
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
@@ -117,7 +116,8 @@ impl AttachmentRepository {
     /// legacy artifact from before [`crate::domains::message::MessageRepository::store`] wrote both
     /// rows in one transaction, and such a row cannot be age-bounded.
     ///
-    /// Must stay in sync with the `attachments` and `messages` tables in `dev/schema.sql`.
+    /// Must stay in sync with the `attachments` and `messages` tables in
+    /// `src/infra/database/schema.sql` and its migrations.
     pub async fn pending(
         &self,
         kind: AttachmentKind,
@@ -199,7 +199,8 @@ impl AttachmentRepository {
 
 /// Inserts one row on the caller's connection, so the caller can insert inside its own transaction.
 ///
-/// Must stay in sync with the `attachments` table in `dev/schema.sql`: the column order and the
+/// Must stay in sync with the `attachments` table in `src/infra/database/schema.sql` and its
+/// migrations: the column order and the
 /// `UNIQUE (chat_id, message_id)` constraint are what make this statement idempotent. Naming that
 /// conflict target keeps the redelivery the only silent case, so any other constraint failure
 /// returns an error instead of a false [`InsertOutcome::Duplicate`], which the ingestor would count
@@ -252,7 +253,7 @@ mod tests {
         let database = Database::connect_in_memory()
             .await
             .expect("in-memory database should open");
-        database.apply_schema().await.expect("schema should apply");
+        database.migrate().await.expect("database should migrate");
 
         AttachmentRepository::new(database.pool().clone())
     }
@@ -652,6 +653,37 @@ mod tests {
             .await
             .expect("pending should succeed");
         assert!(pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn pending_query_uses_the_partial_kind_index() {
+        let repository = in_memory_repository().await;
+
+        let details: Vec<String> = sqlx::query(
+            "EXPLAIN QUERY PLAN \
+             SELECT a.id, a.chat_id, a.message_id, a.kind, a.file_id, a.mime_type, a.file_size \
+             FROM attachments AS a \
+             JOIN messages AS m ON m.chat_id = a.chat_id AND m.message_id = a.message_id \
+             WHERE a.kind = 'audio' AND a.transcribed = 0 AND m.received_at >= 0 \
+             ORDER BY a.id LIMIT 10",
+        )
+        .fetch_all(&repository.pool)
+        .await
+        .expect("query plan should succeed")
+        .into_iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
+
+        assert!(
+            details
+                .iter()
+                .any(|detail| detail.contains("SEARCH a USING INDEX attachments_pending")),
+            "pending query should use attachments_pending: {details:?}"
+        );
+        assert!(
+            !details.iter().any(|detail| detail.contains("SCAN a")),
+            "pending query should not scan attachments by row id: {details:?}"
+        );
     }
 
     #[tokio::test]

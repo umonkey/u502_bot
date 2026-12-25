@@ -3,7 +3,7 @@
 //!
 //! The row type stays independent of Telegram: the command that reads updates maps them into
 //! [`NewMessage`] before storing. [`insert`] and [`MessageRepository::store`] must stay in sync with
-//! both tables in `dev/schema.sql`.
+//! both tables in `src/infra/database/schema.sql` and its migrations.
 
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
@@ -243,7 +243,8 @@ pub const DAY_SECONDS: i64 = 86_400;
 
 /// Inserts one row on the caller's connection, so the caller can insert inside its own transaction.
 ///
-/// Must stay in sync with the `messages` table in `dev/schema.sql`: the column order and the
+/// Must stay in sync with the `messages` table in `src/infra/database/schema.sql` and its
+/// migrations: the column order and the
 /// `UNIQUE (chat_id, message_id)` constraint are what make this statement idempotent. Naming that
 /// conflict target keeps the redelivery the only silent case, so any other constraint failure
 /// returns an error instead of a false [`InsertOutcome::Duplicate`], which the ingestor would count
@@ -306,7 +307,7 @@ mod tests {
         let database = Database::connect_in_memory()
             .await
             .expect("in-memory database should open");
-        database.apply_schema().await.expect("schema should apply");
+        database.migrate().await.expect("database should migrate");
 
         MessageRepository::new(database.pool().clone())
     }

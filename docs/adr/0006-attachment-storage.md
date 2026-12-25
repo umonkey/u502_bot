@@ -24,10 +24,10 @@ attachments so a failed write is visible as a gap.
 Record the media family in `kind` (`audio` or `video`) because a video note carries no MIME type.
 There is deliberately no foreign key to `messages`: the ingestor writes the message and, when it
 carries media, the attachment in one transaction, so an attachment failure rolls the message back and
-the invariant holds without one. A constraint would need a manual upgrade of existing volumes,
-because startup creates missing objects and never migrates (ADR 0005). `pending` joins `messages`
-and reads rows whose message is at most an hour old; the `transcribed` flag means processed,
-including a deliberate skip.
+the invariant holds without one. A constraint would require rebuilding the table for existing
+volumes, and the repository already maintains the invariant. `pending` joins `messages` and reads
+rows whose message is at most an hour old; the `transcribed` flag means processed, including a
+deliberate skip.
 
 ## Consequences
 

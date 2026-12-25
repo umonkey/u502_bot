@@ -30,7 +30,7 @@ CI runs `make check` and `cargo fmt --all -- --check`. Running the bot needs `TE
 - `src/infra/`: one client per external system (config, database, ffmpeg, openrouter, sentry, signal, telegram_bot).
 - `src/domains/`: models and repositories (`message`, `attachment`, `outbox`); each owns its SQL.
 - `src/services/`: long-running loops (ingestor, transcriber, outbox, pruner) plus shutdown and wake primitives.
-- `dev/schema.sql`: SQLite schema, embedded with `include_str!` and applied on every startup.
+- `src/infra/database/schema.sql` and `src/infra/database/migrations/`: embedded baseline and numbered migrations, applied in a transaction at startup and tracked with `PRAGMA user_version`.
 
 ## Layering
 

@@ -30,7 +30,7 @@ The file is opened with WAL journaling, so a read sees the last committed snapsh
 
 ## Schema
 
-The schema is embedded from `dev/schema.sql` at build time with `include_str!` and applied on every startup, so there is nothing to mount or configure and no migration step to run. A schema change is an idempotent statement in that file, and the file itself is not shipped in the image.
+The schema has two embedded parts, both baked into the binary with `include_str!` from `src/infra/database/`: the version 0 baseline in `schema.sql` and numbered migrations in `migrations/`. Startup acquires one connection, takes a write transaction with `BEGIN IMMEDIATE`, and reads `PRAGMA user_version`. At version 0 it applies the idempotent baseline, then it applies each migration above the current version and records that version in `PRAGMA user_version` in the same transaction. A failed upgrade rolls back both schema and version, and a database written by a newer binary is refused instead of guessed at. Fresh and existing databases follow the same path, so there is nothing to mount or run manually, and the SQL files are not shipped in the image. A shipped migration is immutable; a schema change appends the next numbered migration.
 
 ## Location
 
@@ -44,13 +44,13 @@ A fourth long-running service prunes the store: once at startup, then once an ho
 
 The work is bounded: one statement deletes at most 500 rows and one table runs at most 20 statements per pass, so a wake deletes at most 10 000 rows per table and an existing backlog drains over hours instead of holding the write lock. A pass is idempotent, so a second one over the same data deletes nothing.
 
-Two indexes serve the age scans: `messages_received_at` and the partial `outbox_sent`. Both are created by the embedded schema on startup, so an existing file needs no manual upgrade.
+Two indexes serve the age scans: `messages_received_at` and the partial `outbox_sent`. Both are part of the version 0 baseline applied on startup, so an existing v0 file needs no manual upgrade. The partial `attachments_pending` index is created by that baseline on `(id)` and replaced by migration 1 with `(kind, id)` so the pending scan by kind is served.
 
 Deletion bounds growth but does not shrink the file: SQLite keeps the freed pages. Reclaiming disk space is an operator's `VACUUM`, run with the bot stopped.
 
 ## Export
 
-The `export` command reads a day of stored messages and writes one Markdown file per chat. It scans `messages` by `received_at` over the half-open local-day range, so the `messages_received_at` index serves it, and it skips rows without text. It issues only reads, never applies the schema, and fails when the database file is missing instead of creating it, so a wrong path is visible. The file layout and the format are in [export](../export/README.md).
+The `export` command reads a day of stored messages and writes one Markdown file per chat. It scans `messages` by `received_at` over the half-open local-day range, so the `messages_received_at` index serves it, and it skips rows without text. It issues only reads, never runs startup migrations, and fails when the database file is missing instead of creating it, so a wrong path is visible. The file layout and the format are in [export](../export/README.md).
 
 ## Further reading
 
@@ -59,3 +59,4 @@ The `export` command reads a day of stored messages and writes one Markdown file
 - [ADR 0008: queue outgoing replies in an outbox](../../adr/0008-outbox-queue.md)
 - [ADR 0016: bound the stored rows with a retention and a pruning service](../../adr/0016-retention-and-pruning.md)
 - [ADR 0017: export one local day of a chat to Markdown](../../adr/0017-export-chat-day.md)
+- [ADR 0019: version the schema with embedded migrations](../../adr/0019-versioned-schema-migrations.md)

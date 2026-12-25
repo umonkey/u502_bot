@@ -192,7 +192,7 @@ mod tests {
         let database = Database::connect_in_memory()
             .await
             .expect("in-memory database should open");
-        database.apply_schema().await.expect("schema should apply");
+        database.migrate().await.expect("database should migrate");
         let pool = database.pool().clone();
         let pruner = Pruner::new(
             OutboxRepository::new(pool.clone()),

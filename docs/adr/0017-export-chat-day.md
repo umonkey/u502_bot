@@ -19,7 +19,7 @@ explicit chat and an output directory. Day boundaries and clock times use the ho
 and an unresolvable zone fails the export rather than silently exporting a day in UTC. Rows without text
 are omitted. Files are overwritten, so re-running the command is idempotent.
 
-The command issues only reads and never applies the startup schema. It does not install logging or
+The command issues only reads and never runs the startup migrations. It does not install logging or
 reporting: file paths go to standard output, failures to standard error, and the exit status says
 whether anything failed.
 
