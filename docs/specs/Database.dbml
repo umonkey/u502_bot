@@ -1,0 +1,56 @@
+// SQLite schema of u502_bot; source of truth is dev/schema.sql.
+// All timestamps are Unix time in seconds, UTC.
+
+Project u502_bot {
+  database_type: 'SQLite'
+}
+
+Table messages {
+  id integer [pk]
+  chat_id integer [not null]
+  message_id integer [not null]
+  received_at integer [not null, note: 'Unix time in seconds, UTC']
+  sender_id integer
+  sender_name text
+  message text
+
+  indexes {
+    (chat_id, message_id) [unique]
+    received_at [name: 'messages_received_at', note: 'Serves the message prune and the attachment prune join']
+  }
+}
+
+Table attachments {
+  id integer [pk]
+  chat_id integer [not null]
+  message_id integer [not null]
+  kind text [not null, note: "'audio' or 'video'"]
+  file_id text [not null, note: 'Telegram file_id']
+  mime_type text
+  duration_seconds integer
+  file_size integer
+  transcribed integer [not null, default: 0, note: 'Processed: transcribed or deliberately skipped']
+
+  indexes {
+    (chat_id, message_id) [unique]
+    id [name: 'attachments_pending', note: 'Partial index: WHERE transcribed = 0']
+  }
+}
+
+// Logical link only: the schema declares no foreign key, and the pruner
+// may delete a message before its attachment.
+Ref: attachments.(chat_id, message_id) - messages.(chat_id, message_id)
+
+Table outbox {
+  id integer [pk]
+  chat_id integer [not null]
+  thread_id integer [note: 'Telegram message id the reply answers; NULL for a plain message']
+  added_at integer [not null, note: 'Unix time in seconds, UTC']
+  sent_at integer [note: 'Unix time in seconds, UTC; NULL while unsent']
+  message text [not null, note: 'Escaped Telegram HTML, rendered by the producer']
+
+  indexes {
+    id [name: 'outbox_pending', note: 'Partial index: WHERE sent_at IS NULL']
+    sent_at [name: 'outbox_sent', note: 'Partial index: WHERE sent_at IS NOT NULL; serves the outbox prune']
+  }
+}
