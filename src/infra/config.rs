@@ -28,6 +28,9 @@ use crate::shared::result::{Error, Result};
 /// Model used when [`VariableName::TranscribeModelName`] is unset or empty.
 pub const DEFAULT_TRANSCRIBE_MODEL: &str = "google/gemini-3.5-transcribe";
 
+/// Model used when [`VariableName::SummaryModelName`] is unset or empty.
+pub const DEFAULT_SUMMARY_MODEL: &str = "google/gemini-3.8-flash";
+
 /// Days of rows kept when [`VariableName::RetentionDays`] is unset; a configured `0` disables pruning.
 pub const DEFAULT_RETENTION_DAYS: u32 = 30;
 
@@ -77,6 +80,30 @@ impl Settings {
 /// Resolves the DSN without failing: ADR 0004 keeps observability from stopping the bot.
 pub async fn sentry_dsn() -> SentryDsn {
     classify_dsn(get_optional(VariableName::SentryDsn).await)
+}
+
+/// What `analyze` reads from the environment: no Telegram token, no Sentry.
+pub struct AnalyzeSettings {
+    pub openrouter_api_key: String,
+    pub summary_model: String,
+    pub database_path: PathBuf,
+}
+
+/// Resolves the settings `analyze` needs.
+pub async fn analyze_settings() -> Result<AnalyzeSettings> {
+    analyze_settings_from_lookup(get_optional).await
+}
+
+async fn analyze_settings_from_lookup(
+    lookup: impl AsyncFn(VariableName) -> Result<Option<String>>,
+) -> Result<AnalyzeSettings> {
+    Ok(AnalyzeSettings {
+        openrouter_api_key: require(&lookup, VariableName::OpenRouterApiKey).await?,
+        summary_model: lookup(VariableName::SummaryModelName)
+            .await?
+            .unwrap_or_else(|| DEFAULT_SUMMARY_MODEL.to_owned()),
+        database_path: require(&lookup, VariableName::DatabasePath).await?.into(),
+    })
 }
 
 /// Resolves the one path `export` needs, without requiring the bot's secrets.
@@ -746,5 +773,22 @@ mod tests {
             }
             other => panic!("expected ReadConfiguration, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn analyze_settings_default_the_summary_model() {
+        let lookup = async |name: VariableName| -> Result<Option<String>> {
+            Ok(match name {
+                VariableName::OpenRouterApiKey => Some("key".to_owned()),
+                VariableName::DatabasePath => Some("/db".to_owned()),
+                _ => None,
+            })
+        };
+
+        let settings = analyze_settings_from_lookup(lookup)
+            .await
+            .expect("settings");
+
+        assert_eq!(settings.summary_model, DEFAULT_SUMMARY_MODEL);
     }
 }

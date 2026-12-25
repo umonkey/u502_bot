@@ -1,5 +1,6 @@
+*.sqlite*
+.agents/plans
 .env
 .secrets/
 /target
-*.sqlite*
 tags

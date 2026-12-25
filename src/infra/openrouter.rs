@@ -33,6 +33,12 @@ use crate::shared::text::truncate;
 /// Speech-to-Text endpoint.
 const ENDPOINT: &str = "https://openrouter.ai/api/v1/audio/transcriptions";
 
+/// Chat-completions endpoint.
+const CHAT_ENDPOINT: &str = "https://openrouter.ai/api/v1/chat/completions";
+
+/// Summaries reason before answering, so they get far more time than a transcription.
+const SUMMARY_TIMEOUT: Duration = Duration::from_secs(900);
+
 /// Request timeout: long enough for a slow model, short enough to bound a stuck call.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -163,6 +169,56 @@ impl OpenRouter {
         );
 
         Ok(text)
+    }
+
+    /// Sends `system` and `user` to the chat-completions endpoint with reasoning enabled and
+    /// returns the answer text. Telemetry follows the same rules as [`Self::transcribe_audio`].
+    pub async fn summarize(&self, system: &str, user: &str) -> Result<String> {
+        let started = Instant::now();
+        let result = self.chat(system, user).await;
+        let elapsed = started.elapsed();
+        sentry::llm_call(elapsed);
+
+        let (text, usage) = result?;
+        let usage = usage.unwrap_or_default();
+        sentry::llm_usage(
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.cost_micro_usd(),
+        );
+        tracing::info!(
+            model = %self.model,
+            duration_ms = elapsed.as_millis() as u64,
+            input_tokens = usage.input_tokens,
+            output_tokens = usage.output_tokens,
+            cost_micro_usd = usage.cost_micro_usd(),
+            "Summarized transcript",
+        );
+
+        Ok(text)
+    }
+
+    async fn chat(&self, system: &str, user: &str) -> Result<(String, Option<Usage>)> {
+        let response = self
+            .client
+            .post(CHAT_ENDPOINT)
+            .bearer_auth(&self.api_key)
+            .timeout(SUMMARY_TIMEOUT)
+            .json(&chat_body(&self.model, system, user))
+            .send()
+            .await?;
+
+        let status = response.status();
+        let body = response.text().await?;
+
+        if !status.is_success() {
+            return Err(Error::HttpStatus {
+                status: status.as_u16(),
+                body: truncate(&body),
+            });
+        }
+
+        parse_chat_response(&body)
     }
 
     async fn request(&self, path: &Path, format: AudioFormat) -> Result<(String, Option<Usage>)> {
@@ -323,6 +379,66 @@ impl Usage {
     }
 }
 
+fn chat_body(model: &str, system: &str, user: &str) -> serde_json::Value {
+    serde_json::json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "reasoning": {"effort": "high"},
+    })
+}
+
+#[derive(Deserialize)]
+struct ChatResponse {
+    choices: Vec<Choice>,
+    #[serde(default)]
+    usage: Option<ChatUsage>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    message: ChoiceMessage,
+}
+
+#[derive(Deserialize)]
+struct ChoiceMessage {
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChatUsage {
+    #[serde(default)]
+    prompt_tokens: u64,
+    #[serde(default)]
+    completion_tokens: u64,
+    #[serde(default)]
+    cost: f64,
+}
+
+/// Reads the answer and usage out of a chat-completions body; an answer with no content is an error.
+fn parse_chat_response(body: &str) -> Result<(String, Option<Usage>)> {
+    let response: ChatResponse = serde_json::from_str(body)?;
+    let content = response
+        .choices
+        .into_iter()
+        .next()
+        .and_then(|choice| choice.message.content)
+        .filter(|content| !content.trim().is_empty())
+        .ok_or_else(|| Error::External {
+            operation: Operation::OpenRouterResponse,
+            source: "the response carries no message content".into(),
+        })?;
+    let usage = response.usage.map(|usage| Usage {
+        input_tokens: usage.prompt_tokens,
+        output_tokens: usage.completion_tokens,
+        cost: usage.cost,
+    });
+
+    Ok((content, usage))
+}
+
 /// Reads the transcript and usage out of a successful response body.
 ///
 /// The text is returned verbatim: trimming, and treating an empty transcript as "no speech", is the
@@ -336,6 +452,37 @@ fn parse_response(body: &str) -> Result<(String, Option<Usage>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_body_enables_reasoning() {
+        let body = chat_body("m", "sys", "usr");
+
+        assert_eq!(body["model"], "m");
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(body["messages"][1]["content"], "usr");
+        assert!(body["reasoning"].is_object());
+    }
+
+    #[test]
+    fn chat_response_yields_content_and_usage() {
+        let body = r#"{"choices":[{"message":{"content":"ok","reasoning":"..."}}],
+            "usage":{"prompt_tokens":10,"completion_tokens":5,"cost":0.5}}"#;
+
+        let (text, usage) = parse_chat_response(body).expect("should parse");
+
+        assert_eq!(text, "ok");
+        assert_eq!(usage.expect("usage").output_tokens, 5);
+    }
+
+    #[test]
+    fn chat_response_without_content_is_an_error() {
+        for body in [
+            r#"{"choices":[]}"#,
+            r#"{"choices":[{"message":{"content":null}}]}"#,
+        ] {
+            assert!(parse_chat_response(body).is_err(), "{body}");
+        }
+    }
 
     #[test]
     fn client_rejects_an_empty_key() {

@@ -1,3 +1,4 @@
+pub mod analyze;
 pub mod export;
 pub mod start;
 
@@ -26,12 +27,22 @@ pub enum Command {
         #[arg(long, value_name = "DIR", default_value = ".")]
         out: std::path::PathBuf,
     },
+    /// Summarize unprocessed messages per chat and UTC day with an LLM
+    Analyze {
+        /// File holding the analysis prompt
+        #[arg(long, value_name = "FILE")]
+        prompt: std::path::PathBuf,
+        /// Model to use; defaults to SUMMARY_MODEL_NAME or the built-in default
+        #[arg(long)]
+        model: Option<String>,
+    },
 }
 
 pub async fn run() -> std::process::ExitCode {
     match Cli::parse().command {
         Command::Start => start::run().await,
         Command::Export { date, chat_id, out } => export::run(date, chat_id, out).await,
+        Command::Analyze { prompt, model } => analyze::run(prompt, model).await,
     }
 }
 
@@ -45,6 +56,21 @@ mod tests {
     fn parses_start_subcommand() {
         let cli = Cli::try_parse_from(["u502", "start"]).expect("start should parse");
         assert!(matches!(cli.command, Command::Start));
+    }
+
+    #[test]
+    fn analyze_requires_a_prompt_and_takes_an_optional_model() {
+        assert!(Cli::try_parse_from(["u502", "analyze"]).is_err());
+
+        let cli = Cli::try_parse_from(["u502", "analyze", "--prompt", "p.md", "--model", "m"])
+            .expect("analyze should parse");
+        match cli.command {
+            Command::Analyze { prompt, model } => {
+                assert_eq!(prompt, PathBuf::from("p.md"));
+                assert_eq!(model.as_deref(), Some("m"));
+            }
+            _ => panic!("expected the analyze subcommand"),
+        }
     }
 
     #[test]
@@ -62,7 +88,7 @@ mod tests {
                 assert!(chat_id.is_none());
                 assert_eq!(out, PathBuf::from("."));
             }
-            Command::Start => panic!("expected the export subcommand"),
+            _ => panic!("expected the export subcommand"),
         }
     }
 
@@ -80,7 +106,7 @@ mod tests {
                 assert_eq!(chat_id, Some(-100_123));
                 assert_eq!(out, PathBuf::from("/tmp/x"));
             }
-            Command::Start => panic!("expected the export subcommand"),
+            _ => panic!("expected the export subcommand"),
         }
     }
 

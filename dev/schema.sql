@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_id INTEGER,
     sender_name TEXT,
     message TEXT,
-    is_processed INTEGER NOT NULL DEFAULT 0, -- boolean; not read yet
+    is_processed INTEGER NOT NULL DEFAULT 0, -- boolean; 1 once `analyze` has summarized it
     UNIQUE (chat_id, message_id)
 );
 

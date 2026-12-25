@@ -18,6 +18,7 @@ Each variable resolves the same way: `<NAME>_FILE` is consulted first, and its c
 | `SENTRY_DSN`            | no       | unset                            | error and log reporting; blank disables it; see [observability](../observability/README.md)                                        |
 | `TRANSCRIBE_CHATS`      | no       | empty, which transcribes nothing | comma-separated chat ids; see [access](../access/README.md)                                                                        |
 | `TRANSCRIBE_MODEL_NAME` | no       | `google/gemini-3.5-transcribe`   | Speech-to-Text model id; see [transcription](../transcription/README.md)                                                           |
+| `SUMMARY_MODEL_NAME`    | no       | `google/gemini-3.8-flash`        | Model `analyze` summarizes with; see [analyze](../analyze/README.md)                                                               |
 | `RETENTION_DAYS`        | no       | `30`                             | days of messages, attachments, and delivered outbox rows kept; `0` keeps every row; see [storage](../storage/README.md)            |
 | `RUST_LOG`              | no       | `info`                           | console filter only, with no `_FILE` form; see [observability](../observability/README.md)                                         |
 | `TZ`                    | no       | system zone                      | local day boundary and clock times for `export`; read by the date library, with no `_FILE` form; see [export](../export/README.md) |

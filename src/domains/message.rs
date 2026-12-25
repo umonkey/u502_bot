@@ -141,6 +141,61 @@ impl MessageRepository {
         Ok(rows.into_iter().map(|row| row.get("chat_id")).collect())
     }
 
+    /// Lists the `(chat_id, epoch_day)` groups that still hold unprocessed rows, oldest first.
+    pub async fn unprocessed_days(&self) -> Result<Vec<(i64, i64)>> {
+        let rows = sqlx::query(
+            "SELECT chat_id, received_at / 86400 AS day FROM messages \
+             WHERE is_processed = 0 GROUP BY chat_id, day ORDER BY day, chat_id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.get("chat_id"), row.get("day")))
+            .collect())
+    }
+
+    /// Reads the unprocessed rows of one chat and epoch day, oldest first, text-less rows included
+    /// so the caller can mark them processed.
+    pub async fn unprocessed_messages(
+        &self,
+        chat_id: i64,
+        day: i64,
+    ) -> Result<Vec<UnprocessedMessage>> {
+        let rows = sqlx::query(
+            "SELECT id, sender_name, message FROM messages \
+             WHERE chat_id = ? AND received_at / 86400 = ? AND is_processed = 0 \
+             ORDER BY received_at, message_id",
+        )
+        .bind(chat_id)
+        .bind(day)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| UnprocessedMessage {
+                id: row.get("id"),
+                sender_name: row.get("sender_name"),
+                text: row.get("message"),
+            })
+            .collect())
+    }
+
+    /// Marks the rows with these primary keys processed.
+    pub async fn mark_processed(&self, ids: &[i64]) -> Result<()> {
+        let ids = serde_json::to_string(ids)?;
+        sqlx::query(
+            "UPDATE messages SET is_processed = 1 WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(ids)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
     /// Reads one chat's renderable messages in `[start, end)`, oldest first.
     ///
     /// Rows whose `message` is NULL cannot be rendered and are skipped; captions share that column,
@@ -174,6 +229,17 @@ impl MessageRepository {
             .collect())
     }
 }
+
+/// A stored message that no analysis has consumed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnprocessedMessage {
+    pub id: i64,
+    pub sender_name: Option<String>,
+    pub text: Option<String>,
+}
+
+/// Seconds in the epoch day `analyze` groups by.
+pub const DAY_SECONDS: i64 = 86_400;
 
 /// Inserts one row on the caller's connection, so the caller can insert inside its own transaction.
 ///
@@ -243,6 +309,35 @@ mod tests {
         database.apply_schema().await.expect("schema should apply");
 
         MessageRepository::new(database.pool().clone())
+    }
+
+    #[tokio::test]
+    async fn unprocessed_groups_are_listed_loaded_and_marked() {
+        let repository = in_memory_repository().await;
+        for (chat_id, message_id, received_at) in
+            [(1, 1, 100), (1, 2, 200), (1, 3, 90_000), (2, 1, 300)]
+        {
+            let message = NewMessage {
+                chat_id,
+                message_id,
+                received_at,
+                ..new_message()
+            };
+            let mut connection = repository.pool.acquire().await.expect("connection");
+            insert(&mut connection, &message).await.expect("insert");
+        }
+
+        let days = repository.unprocessed_days().await.expect("days");
+        assert_eq!(days, vec![(1, 0), (2, 0), (1, 1)]);
+
+        let loaded = repository.unprocessed_messages(1, 0).await.expect("load");
+        assert_eq!(loaded.len(), 2);
+
+        let ids: Vec<i64> = loaded.iter().map(|message| message.id).collect();
+        repository.mark_processed(&ids).await.expect("mark");
+
+        let days = repository.unprocessed_days().await.expect("days");
+        assert_eq!(days, vec![(2, 0), (1, 1)]);
     }
 
     async fn count(repository: &MessageRepository, table: &str) -> i64 {

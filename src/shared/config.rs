@@ -23,6 +23,8 @@ pub enum VariableName {
     TranscribeChats,
     /// `TRANSCRIBE_MODEL_NAME`: the transcription model; optional, with a compiled-in default.
     TranscribeModelName,
+    /// `SUMMARY_MODEL_NAME`: the model `analyze` summarizes with; optional, with a compiled-in default.
+    SummaryModelName,
     /// `RETENTION_DAYS`: how many days of rows to keep; optional, `0` keeps every row, unset keeps 30 days.
     RetentionDays,
 }
@@ -45,6 +47,7 @@ impl VariableName {
             Self::DatabasePath => "DATABASE_PATH",
             Self::TranscribeChats => "TRANSCRIBE_CHATS",
             Self::TranscribeModelName => "TRANSCRIBE_MODEL_NAME",
+            Self::SummaryModelName => "SUMMARY_MODEL_NAME",
             Self::RetentionDays => "RETENTION_DAYS",
         }
     }
@@ -58,6 +61,7 @@ impl VariableName {
             Self::DatabasePath => "DATABASE_PATH_FILE",
             Self::TranscribeChats => "TRANSCRIBE_CHATS_FILE",
             Self::TranscribeModelName => "TRANSCRIBE_MODEL_NAME_FILE",
+            Self::SummaryModelName => "SUMMARY_MODEL_NAME_FILE",
             Self::RetentionDays => "RETENTION_DAYS_FILE",
         }
     }
@@ -84,6 +88,7 @@ mod tests {
             (VariableName::DatabasePath, "DATABASE_PATH"),
             (VariableName::TranscribeChats, "TRANSCRIBE_CHATS"),
             (VariableName::TranscribeModelName, "TRANSCRIBE_MODEL_NAME"),
+            (VariableName::SummaryModelName, "SUMMARY_MODEL_NAME"),
             (VariableName::RetentionDays, "RETENTION_DAYS"),
         ];
 
